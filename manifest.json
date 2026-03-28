@@ -1,0 +1,23 @@
+{
+    "name": "Salad Productivity",
+    "short_name": "Salad",
+    "description": "A modern, offline-first productivity timer.",
+    "start_url": "/index.html",
+    "display": "standalone",
+    "background_color": "#1e2330",
+    "theme_color": "#13b1a2",
+    "icons": [
+        {
+            "src": "favicon.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "any"
+        },
+        {
+            "src": "favicon.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "any"
+        }
+    ]
+}
