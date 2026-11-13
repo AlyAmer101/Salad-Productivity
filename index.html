@@ -113,6 +113,17 @@
                 </div>
             </div>
             
+            <!-- Best Days History Modal -->
+            <div id="modal-best-days" class="modal hidden" style="max-height: 85vh; overflow-y: auto; max-width: 460px;">
+                <h2 class="modal-title">🏆 أفضل 4 أيام إنجازاً</h2>
+                <p class="stats-note" style="text-align:center; margin-top:-10px; margin-bottom:16px;">الأيام الأربعة الأكثر إنتاجية منذ بدء استخدام التطبيق</p>
+                <div id="best-days-list"></div>
+                <div style="margin-top:1.5rem;">
+                    <button type="button" class="btn-secondary" style="width:100%"
+                        onclick="document.dispatchEvent(new CustomEvent('hide-modal'))">إغلاق</button>
+                </div>
+            </div>
+
             <!-- Select Group Modal -->
             <div id="modal-select-group" class="modal hidden">
                 <h2 class="modal-title">تغيير التصنيف</h2>
@@ -124,6 +135,41 @@
                         onclick="UI.showModal('modal-day-details')">رجوع</button>
                 </div>
             </div>
+
+            <!-- Start Break Modal -->
+            <div id="modal-start-break" class="modal hidden">
+                <h2 class="modal-title">☕ بدء مؤقت استراحة</h2>
+                <p class="stats-note" style="text-align:center; margin-top:-8px; margin-bottom:16px;">
+                    اختر مدة الاستراحة لإعادة شحن طاقتك (وقت الاستراحة لا يؤثر على وقت التركيز اليومي)
+                </p>
+                <div class="break-modal-options">
+                    <button type="button" class="btn-break-modal-choice" data-mins="5">
+                        <span class="break-choice-emoji">🍵</span>
+                        <div class="break-choice-texts">
+                            <strong>5 دقائق</strong>
+                            <small>استراحة قصيرة وسريعة</small>
+                        </div>
+                    </button>
+                    <button type="button" class="btn-break-modal-choice" data-mins="10">
+                        <span class="break-choice-emoji">☕</span>
+                        <div class="break-choice-texts">
+                            <strong>10 دقائق</strong>
+                            <small>استراحة معتدلة ومريحة</small>
+                        </div>
+                    </button>
+                    <button type="button" class="btn-break-modal-choice" data-mins="15">
+                        <span class="break-choice-emoji">🧘</span>
+                        <div class="break-choice-texts">
+                            <strong>15 دقيقة</strong>
+                            <small>استراحة طويلة وتجديد كامل</small>
+                        </div>
+                    </button>
+                </div>
+                <div style="margin-top:1.5rem;">
+                    <button type="button" class="btn-secondary" style="width:100%"
+                        onclick="document.dispatchEvent(new CustomEvent('hide-modal'))">إلغاء</button>
+                </div>
+            </div>
         </div>
 
         <!-- FAB -->
@@ -132,7 +178,7 @@
         </button>
 
     </div>
-    <script src="app.js?v=2"></script>
+    <script src="app.js?v=7"></script>
 </body>
 
 </html>

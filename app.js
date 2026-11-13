@@ -78,6 +78,7 @@ class SaladDB {
 
     // --- Sessions ---
     async addSession(session) {
+        if (!session || session.isBreak || session.type === 'Break') return null; // Never save break time to focus sessions
         return this.performTransaction('sessions', 'readwrite', async (store) => {
             const req = store.add({ ...session, timestamp: new Date() });
             await this.updateActivityTime(session.activityId, session.duration);
@@ -86,6 +87,24 @@ class SaladDB {
     }
     async getSessions() {
         return this.performTransaction('sessions', 'readonly', (store) => store.getAll());
+    }
+    async deleteSession(id) {
+        return this.performTransaction('sessions', 'readwrite', async (store) => {
+            const req = store.get(Number(id));
+            return new Promise((resolve, reject) => {
+                req.onsuccess = async () => {
+                    const session = req.result;
+                    if (session) {
+                        store.delete(Number(id));
+                        if (session.activityId && session.duration) {
+                            await this.updateActivityTime(session.activityId, -session.duration);
+                        }
+                    }
+                    resolve();
+                };
+                req.onerror = () => reject(req.error);
+            });
+        });
     }
 
     // --- Groups ---
@@ -189,13 +208,44 @@ const Storage = (() => {
     async function exportJSON() {
         try {
             const data = await db.getBackupData();
-            const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `salad_backup_${Date.now()}.json`;
+            const json = JSON.stringify(data, null, 2);
+            const fileName = `salad_backup_${new Date().toISOString().slice(0,10)}.json`;
+
+            // ── Try saving to the user-chosen folder (Chrome/Edge) ─────
+            try {
+                const dirHandle = await DirHandleDB.loadExportDir();
+                if (dirHandle) {
+                    const opts = { mode: 'readwrite' };
+                    const granted =
+                        (await dirHandle.queryPermission(opts)) === 'granted' ||
+                        (await dirHandle.requestPermission(opts)) === 'granted';
+                    if (granted) {
+                        const fileHandle = await dirHandle.getFileHandle(fileName, { create: true });
+                        const writable   = await fileHandle.createWritable();
+                        await writable.write(json);
+                        await writable.close();
+                        alert(`✅ تم الحفظ في:\n📁 ${dirHandle.name}\/${fileName}`);
+                        return;
+                    }
+                }
+            } catch { /* folder unavailable → fall through */ }
+
+            // ── Fallback: browser default download ─────────────────
+            const blob = new Blob([json], { type: 'application/json' });
+            const url  = URL.createObjectURL(blob);
+            const a    = document.createElement('a');
+            a.href     = url;
+            a.download = fileName;
             a.click();
             URL.revokeObjectURL(url);
+
+            // Show reminder if user set a custom path
+            const savedPath = localStorage.getItem('manualExportPath');
+            if (savedPath) {
+                setTimeout(() => alert(
+                    `✅ تم تنزيل الملف: ${fileName}\n\n📁 المجلد المختار:\n${savedPath}\n\n⚠️ انقل الملف يدوياً من التنزيلات إلى المجلد أعلاه.`
+                ), 300);
+            }
         } catch (err) { console.error('Export failed:', err); alert('فشل تصدير البيانات'); }
     }
 
@@ -204,16 +254,41 @@ const Storage = (() => {
             const reader = new FileReader();
             reader.onload = async e => {
                 try {
-                    const data = JSON.parse(e.target.result);
+                    // ── 1. Parse JSON ──────────────────────────────────────
+                    let data;
+                    try {
+                        data = JSON.parse(e.target.result);
+                    } catch {
+                        alert('❌ الملف تالف أو غير صالح\nلم يتم تغيير أي بيانات.');
+                        resolve(false);
+                        return;
+                    }
+
+                    // ── 2. Validate structure ──────────────────────────────
+                    const hasActivities = Array.isArray(data.activities);
+                    const hasSessions   = Array.isArray(data.sessions);
+                    if (!hasActivities || !hasSessions) {
+                        alert('❌ الملف لا يحتوي على بيانات صحيحة\nتأكد أنك اخترت ملف نسخة احتياطية من هذا التطبيق.');
+                        resolve(false);
+                        return;
+                    }
+
+                    // ── 3. Confirm then import ─────────────────────────────
                     if (confirm('سيتم استبدال جميع البيانات الحالية بالبيانات المستوردة. هل تريد الاستمرار؟')) {
                         await db.importData(data);
                         resolve(true);
                     } else {
                         resolve(false);
                     }
-                } catch (err) { reject(err); }
+                } catch (err) {
+                    alert('❌ حدث خطأ غير متوقع أثناء الاستيراد\nلم يتم تغيير أي بيانات.');
+                    reject(err);
+                }
             };
-            reader.onerror = reject;
+            reader.onerror = () => {
+                alert('❌ تعذّر قراءة الملف\nتأكد من صلاحية الملف وحاول مرة أخرى.');
+                reject(new Error('FileReader error'));
+            };
             reader.readAsText(file);
         });
     }
@@ -244,7 +319,27 @@ const DirHandleDB = (() => {
             req.onsuccess = e => resolve(e.target.result || null);
         });
     }
-    return { save, load };
+    // ── Manual export folder (separate key) ──────────────────
+    const EXPORT_DIR_KEY = 'manualExportDir';
+    async function saveExportDir(handle) {
+        const dbInst = await openDB();
+        const tx = dbInst.transaction(STORE, 'readwrite');
+        tx.objectStore(STORE).put(handle, EXPORT_DIR_KEY);
+    }
+    async function loadExportDir() {
+        const dbInst = await openDB();
+        return new Promise((resolve) => {
+            const req = dbInst.transaction(STORE, 'readonly').objectStore(STORE).get(EXPORT_DIR_KEY);
+            req.onsuccess = e => resolve(e.target.result || null);
+        });
+    }
+    async function clearExportDir() {
+        const dbInst = await openDB();
+        const tx = dbInst.transaction(STORE, 'readwrite');
+        tx.objectStore(STORE).delete(EXPORT_DIR_KEY);
+        localStorage.removeItem('manualExportDirName');
+    }
+    return { save, load, saveExportDir, loadExportDir, clearExportDir };
 })();
 
 const AutoExport = (() => {
@@ -309,26 +404,37 @@ const UI = {
         setTimeout(() => overlay.classList.add('hidden'), 300);
     },
     formatTime(seconds) {
-        const m = Math.floor(seconds / 60);
+        const hrs = Math.floor(seconds / 3600);
+        const m = Math.floor((seconds % 3600) / 60);
         const s = seconds % 60;
+        if (hrs > 0) {
+            return `${hrs.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+        }
         return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
     }
 };
 
 // ===== TIMER =====
 class Timer {
-    constructor(onComplete) {
+    constructor(onComplete, onBreakComplete) {
         this.timeLeft = 900;
         this.totalTime = 900;
+        this.elapsedTime = 0;
+        this.isOpenMode = false;
+        this.isBreakMode = false;
+        this.breakDurationMinutes = 5;
         this.timerId = null;
         this.isRunning = false;
         this.expectedEndTime = null;
+        this.startTime = null;
         this.activeActivityId = null;
         this.activeActivityName = '';
         this.activeGroupId = null;
         this.circumference = 2 * Math.PI * 110;
         this.speedFactor = 1; // Default speed
+        this.isCompleted = false;
         this.onComplete = onComplete;
+        this.onBreakComplete = onBreakComplete;
         this.elements = {};
     }
 
@@ -346,8 +452,33 @@ class Timer {
     }
 
     setActivity(activity) {
+        this.isBreakMode = false;
         this.activeActivityId = activity.id;
         this.activeActivityName = activity.title;
+        this.isOpenMode = (activity.duration === 0 || activity.isOpen === true);
+        if (this.isOpenMode) {
+            this.timeLeft = 0;
+            this.totalTime = 0;
+            this.elapsedTime = 0;
+        } else {
+            this.timeLeft = (activity.duration || 25) * 60;
+            this.totalTime = this.timeLeft;
+            this.elapsedTime = 0;
+        }
+    }
+
+    setBreak(minutes) {
+        this.pause();
+        this.isBreakMode = true;
+        this.isOpenMode = false;
+        this.breakDurationMinutes = minutes;
+        this.activeActivityId = null;
+        this.activeActivityName = `استراحة (${minutes} د)`;
+        this.activeGroupId = null;
+        this.timeLeft = minutes * 60;
+        this.totalTime = this.timeLeft;
+        this.elapsedTime = 0;
+        this.isCompleted = false;
     }
 
     setGroup(groupId) {
@@ -359,6 +490,7 @@ class Timer {
     }
 
     start() {
+        this.isCompleted = false;
         this.isRunning = true;
         if (this.elements.startBtn) {
             this.elements.startBtn.innerHTML = `<span class="pause-icon">⏸</span>`;
@@ -366,18 +498,27 @@ class Timer {
         }
         clearInterval(this.timerId);
 
-        this.expectedEndTime = Date.now() + (this.timeLeft * 1000 / this.speedFactor);
+        if (this.isOpenMode) {
+            this.startTime = Date.now() - (this.elapsedTime * 1000 / this.speedFactor);
+            this.timerId = setInterval(() => {
+                const now = Date.now();
+                this.elapsedTime = Math.max(0, Math.floor((now - this.startTime) * this.speedFactor / 1000));
+                this.updateDisplay();
+            }, 1000 / this.speedFactor);
+        } else {
+            this.expectedEndTime = Date.now() + (this.timeLeft * 1000 / this.speedFactor);
 
-        this.timerId = setInterval(() => {
-            const now = Date.now();
-            this.timeLeft = Math.max(0, Math.round((this.expectedEndTime - now) * this.speedFactor / 1000));
-            this.updateDisplay();
+            this.timerId = setInterval(() => {
+                const now = Date.now();
+                this.timeLeft = Math.max(0, Math.round((this.expectedEndTime - now) * this.speedFactor / 1000));
+                this.updateDisplay();
 
-            if (this.timeLeft <= 0) {
-                this.timeLeft = 0;
-                this.complete();
-            }
-        }, 1000 / this.speedFactor);
+                if (this.timeLeft <= 0) {
+                    this.timeLeft = 0;
+                    this.complete();
+                }
+            }, 1000 / this.speedFactor);
+        }
     }
 
     pause() {
@@ -388,24 +529,44 @@ class Timer {
         }
         clearInterval(this.timerId);
 
-        if (this.expectedEndTime) {
-            const now = Date.now();
-            this.timeLeft = Math.max(0, Math.round((this.expectedEndTime - now) * this.speedFactor / 1000));
-            this.expectedEndTime = null;
+        if (this.isOpenMode) {
+            if (this.startTime) {
+                const now = Date.now();
+                this.elapsedTime = Math.max(0, Math.floor((now - this.startTime) * this.speedFactor / 1000));
+                this.startTime = null;
+            }
+        } else {
+            if (this.expectedEndTime) {
+                const now = Date.now();
+                this.timeLeft = Math.max(0, Math.round((this.expectedEndTime - now) * this.speedFactor / 1000));
+                this.expectedEndTime = null;
+            }
         }
         this.updateDisplay();
     }
 
     async complete() {
         this.pause();
-        const timeSpentSeconds = this.totalTime - this.timeLeft;
-        const duration = Math.round(timeSpentSeconds / 60);
+        this.isCompleted = true;
+
+        // If in Break Mode: do NOT save to database, do NOT add to focus totals!
+        if (this.isBreakMode) {
+            this.playBreakBeep();
+            if (this.onBreakComplete) {
+                this.onBreakComplete(this.breakDurationMinutes);
+            }
+            return;
+        }
+
+        const timeSpentSeconds = this.isOpenMode ? this.elapsedTime : (this.totalTime - this.timeLeft);
+        const calcDuration = Math.round(timeSpentSeconds / 60);
 
         // Don't save sessions shorter than 10 seconds to avoid clutter
         if (timeSpentSeconds < 10) {
             this.reset();
             return;
         }
+        const duration = Math.max(1, calcDuration);
         try {
             await db.addSession({
                 activityId: this.activeActivityId,
@@ -417,6 +578,25 @@ class Timer {
         this.playBeep();
         if (this.onComplete) this.onComplete(duration, this.activeActivityName);
         window.dispatchEvent(new CustomEvent('session-complete'));
+    }
+
+    playBreakBeep() {
+        try {
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            const playTone = (freq, start, duration) => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.connect(gain); gain.connect(ctx.destination);
+                osc.type = 'sine'; osc.frequency.value = freq;
+                gain.gain.setValueAtTime(0.18, ctx.currentTime + start);
+                gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + start + duration);
+                osc.start(ctx.currentTime + start);
+                osc.stop(ctx.currentTime + start + duration);
+            };
+            playTone(523.25, 0, 0.4); // C5
+            playTone(659.25, 0.2, 0.4); // E5
+            playTone(783.99, 0.4, 0.7); // G5
+        } catch (e) { }
     }
 
     playBeep() {
@@ -434,7 +614,12 @@ class Timer {
 
     reset() {
         this.pause();
-        this.timeLeft = this.totalTime;
+        this.isCompleted = false;
+        if (this.isOpenMode) {
+            this.elapsedTime = 0;
+        } else {
+            this.timeLeft = this.totalTime;
+        }
         if (this.elements.startBtn) {
             this.elements.startBtn.innerHTML = `<span class="pause-icon">▶</span>`;
             this.elements.startBtn.classList.remove('running');
@@ -443,13 +628,22 @@ class Timer {
     }
 
     updateDisplay() {
-        if (this.elements.time) this.elements.time.textContent = UI.formatTime(this.timeLeft);
-        if (this.elements.progress && this.totalTime > 0) {
+        if (this.elements.time) {
+            const displaySecs = this.isOpenMode ? this.elapsedTime : this.timeLeft;
+            this.elements.time.textContent = UI.formatTime(displaySecs);
+        }
+        if (this.elements.progress) {
             const r = parseFloat(window.getComputedStyle(this.elements.progress).r) || 110;
             const c = 2 * Math.PI * r;
             this.elements.progress.style.strokeDasharray = `${c} ${c}`;
-            const offset = c - (this.timeLeft / this.totalTime) * c;
-            this.elements.progress.style.strokeDashoffset = offset;
+            if (this.isOpenMode) {
+                const progress = (this.elapsedTime % 60) / 60;
+                const offset = c - progress * c;
+                this.elements.progress.style.strokeDashoffset = offset;
+            } else if (this.totalTime > 0) {
+                const offset = c - (this.timeLeft / this.totalTime) * c;
+                this.elements.progress.style.strokeDashoffset = offset;
+            }
         }
     }
 }
@@ -476,7 +670,8 @@ const vegetables = [
     { title: 'فلفل', duration: 20, icon: icons.pepper, type: 'Salad' },
     { title: 'بطيخ', duration: 60, icon: icons.watermelon, type: 'Salad' },
     { title: 'لفت', duration: 50, icon: icons.turnip, type: 'Salad' },
-    { title: 'أفوكادو', duration: 40, icon: icons.avocado, type: 'Salad' }
+    { title: 'أفوكادو', duration: 40, icon: icons.avocado, type: 'Salad' },
+    { title: 'جلسة مفتوحة', duration: 0, icon: '♾️', type: 'Salad', isOpen: true }
 ];
 
 // Group colors palette
@@ -490,7 +685,11 @@ class App {
     constructor() {
         this.currentView = 'home';
         this.pendingActivity = null; // activity waiting to be started
-        this.timer = new Timer((duration, name) => this.onSessionComplete(duration, name));
+        this.breakMinutes = 5;
+        this.timer = new Timer(
+            (duration, name) => this.onSessionComplete(duration, name),
+            (duration) => this.onBreakComplete(duration)
+        );
         this.init();
     }
 
@@ -502,7 +701,8 @@ class App {
             console.error('DB init failed', e);
         }
         this.setupStaticListeners();
-        const lastView = localStorage.getItem('lastView') || 'home';
+        const savedView = localStorage.getItem('lastView') || 'home';
+        const lastView = (savedView === 'timer-active' || savedView === 'timer-break') ? 'home' : savedView;
         this.renderView(lastView);
         this.registerServiceWorker();
         // Check for auto-export on startup
@@ -526,6 +726,12 @@ class App {
                     updated = true;
                 }
             }
+            // Ensure open session activity exists
+            const hasOpen = existing.some(a => a.duration === 0 || a.title === 'جلسة مفتوحة');
+            if (!hasOpen) {
+                const openVeg = vegetables.find(v => v.duration === 0);
+                if (openVeg) await db.addActivity(openVeg);
+            }
             if (updated) console.log('Icons updated to media files.');
         }
     }
@@ -536,8 +742,8 @@ class App {
             item.onclick = () => {
                 const view = item.dataset.view;
                 // If timer is running, warn
-                if (this.timer.isRunning && view !== 'timer-active') {
-                    if (!confirm('الجلسة قيد التشغيل. هل تريد مغادرة شاشة العداد؟')) return;
+                if (this.timer.isRunning && view !== 'timer-active' && view !== 'timer-break') {
+                    if (!confirm('المؤقت قيد التشغيل. هل تريد مغادرة شاشة العداد؟')) return;
                     this.timer.pause();
                 }
                 this.renderView(view);
@@ -590,6 +796,15 @@ class App {
             if (this.currentView === 'groups') this.renderView('groups');
         };
 
+        // Break Modal choices
+        document.querySelectorAll('.btn-break-modal-choice').forEach(btn => {
+            btn.onclick = () => {
+                const mins = parseInt(btn.dataset.mins, 10);
+                UI.hideModal();
+                this.startBreak(mins);
+            };
+        });
+
         // Modal close
         document.getElementById('modal-container').onclick = (e) => {
             if (e.target.id === 'modal-container') UI.hideModal();
@@ -599,6 +814,19 @@ class App {
         // Session complete event
         window.addEventListener('session-complete', () => {
             this.updateDailyProgress();
+        });
+
+        // Warn when closing browser window/tab if a session is active
+        window.addEventListener('beforeunload', (e) => {
+            const isSessionActive = this.timer && !this.timer.isCompleted && (
+                this.timer.isRunning ||
+                ((this.currentView === 'timer-active' || this.currentView === 'timer-break') && this.timer.timeLeft < this.timer.totalTime)
+            );
+            if (isSessionActive) {
+                e.preventDefault();
+                e.returnValue = '';
+                return '';
+            }
         });
     }
 
@@ -624,11 +852,17 @@ class App {
 
             // ── HOME (vegetable picker) ──────────────
             case 'home': {
+
+                
                 main.innerHTML = `
                     <div class="home-scroll-area">
                         <div class="view-header">
                             <button class="menu-btn" id="sidebar-toggle">☰</button>
                             <h1>${this.getArabicDate()}</h1>
+                            <div style="display:flex; gap:6px; align-items:center;">
+                                <button class="btn-quick-break" id="btn-quick-break" title="أخذ استراحة">☕ استراحة</button>
+                                <button class="btn-export-json" id="btn-export-json">⬇️ تصدير</button>
+                            </div>
                         </div>
                         <div id="quick-salad-grid" class="quick-salad-grid"></div>
                     </div>
@@ -644,8 +878,19 @@ class App {
                         <p class="quote-text">اختر نشاطاً وابدأ جلستك 🌿</p>
                     </div>
                 `;
+
+                
+
                 await this.renderQuickGrid();
                 await this.updateDailyProgress();
+
+                // Export / Import listeners
+                document.getElementById('btn-export-json').onclick = () => Storage.exportJSON();
+                const quickBreakBtn = document.getElementById('btn-quick-break');
+                if (quickBreakBtn) {
+                    quickBreakBtn.onclick = () => UI.showModal('modal-start-break');
+                }
+
                 break;
             }
 
@@ -656,8 +901,14 @@ class App {
 
                 // Reset timer for this activity
                 this.timer.setActivity(act);
-                this.timer.timeLeft = (act.duration || 25) * 60;
-                this.timer.totalTime = this.timer.timeLeft;
+                if (act.duration === 0 || act.isOpen) {
+                    this.timer.elapsedTime = 0;
+                    this.timer.timeLeft = 0;
+                    this.timer.totalTime = 0;
+                } else {
+                    this.timer.timeLeft = (act.duration || 25) * 60;
+                    this.timer.totalTime = this.timer.timeLeft;
+                }
                 const allGroups = await db.getAllGroups();
                 const groups = allGroups.filter(g => !g.archived);
                 const lastGroupId = localStorage.getItem('lastSelectedGroupId') || "";
@@ -689,12 +940,13 @@ class App {
                     </div>
                 ` : '';
 
+                const durationText = (act.duration === 0 || act.isOpen) ? 'جلسة مفتوحة ♾️' : `${act.duration} دقيقة`;
                 const svgR = 110;
                 main.innerHTML = `
                     <div class="timer-fullscreen">
                         <div class="timer-fs-header">
                             <button class="btn-back" id="btn-back-home">← رجوع</button>
-                            <span class="timer-fs-duration">${act.duration} دقيقة</span>
+                            <span class="timer-fs-duration">${durationText}</span>
                         </div>
 
                         <div class="timer-fs-icon">
@@ -789,10 +1041,99 @@ class App {
                 break;
             }
 
+            // ── TIMER BREAK (full-screen break mode) ──
+            case 'timer-break': {
+                const minutes = this.breakMinutes || 5;
+                const svgR = 110;
+
+                main.innerHTML = `
+                    <div class="timer-fullscreen break-mode">
+                        <div class="timer-fs-header">
+                            <button class="btn-back btn-back-break" id="btn-back-home">← خروج</button>
+                            <div class="break-mode-badge">
+                                <span class="break-badge-icon">☕</span>
+                                <span>وضع الاستراحة</span>
+                            </div>
+                            <span class="timer-fs-duration break-duration-badge" id="break-badge-time">${minutes} دقيقة</span>
+                        </div>
+
+                        <div class="timer-fs-icon break-fs-icon">
+                            <span>☕</span>
+                        </div>
+
+                        <div class="timer-activity-label break-activity-label">استراحة واستعادة النشاط 🌿</div>
+
+                        <div class="break-info-note">
+                            <span class="break-info-icon">💡</span>
+                            <span>وقت الاستراحة لا يُحسب ضمن إنجاز التركيز اليومي</span>
+                        </div>
+
+                        <div class="timer-circle-container">
+                            <svg class="timer-svg" width="260" height="260">
+                                <circle class="timer-bg" cx="130" cy="130" r="${svgR}"></circle>
+                                <circle class="timer-progress break-progress" cx="130" cy="130" r="${svgR}"></circle>
+                            </svg>
+                            <div class="timer-time break-time">00:00</div>
+                        </div>
+
+                        <button class="btn-timer-circle break-btn-circle" id="timer-start" title="بدء / إيقاف مؤقت">
+                            <span class="pause-icon">▶</span>
+                        </button>
+
+                        <div class="break-duration-presets">
+                            <button class="btn-break-preset ${minutes === 5 ? 'active' : ''}" data-mins="5">5 دقائق</button>
+                            <button class="btn-break-preset ${minutes === 10 ? 'active' : ''}" data-mins="10">10 دقائق</button>
+                            <button class="btn-break-preset ${minutes === 15 ? 'active' : ''}" data-mins="15">15 دقيقة</button>
+                        </div>
+
+                        <button class="btn-cancel-session btn-end-break" id="btn-end-break">⏹️ إنهاء الاستراحة والعودة للعمل</button>
+                    </div>
+                `;
+
+                this.timer.bindElements(main);
+                this.timer.start();
+
+                // Back button
+                main.querySelector('#btn-back-home').onclick = () => {
+                    if (this.timer.isRunning) {
+                        if (!confirm('الاستراحة جارية حالياً. هل تريد الخروج والعودة للرئيسية؟')) return;
+                        this.timer.pause();
+                    }
+                    this.timer.reset();
+                    this.timer.isBreakMode = false;
+                    this.renderView('home');
+                };
+
+                // Start/Pause
+                main.querySelector('#timer-start').onclick = () => this.timer.toggle();
+
+                // End break
+                main.querySelector('#btn-end-break').onclick = () => {
+                    if (confirm('هل تريد إنهاء الاستراحة والعودة للرئيسية؟')) {
+                        this.timer.pause();
+                        this.timer.reset();
+                        this.timer.isBreakMode = false;
+                        this.renderView('home');
+                    }
+                };
+
+                // Presets switching
+                main.querySelectorAll('.btn-break-preset').forEach(presetBtn => {
+                    presetBtn.onclick = () => {
+                        const newMins = parseInt(presetBtn.dataset.mins, 10);
+                        if (newMins === this.breakMinutes && this.timer.isRunning) return;
+                        this.startBreak(newMins);
+                    };
+                });
+
+                break;
+            }
+
             // ── ACTIVITIES (Statistics) ───────────────
             case 'activities': {
                 fab.classList.add('hidden');
-                const sessions = await db.getSessions();
+                const rawSessions = await db.getSessions();
+                const sessions = rawSessions.filter(s => !s.isBreak && s.type !== 'Break');
                 const activities = await db.getAllActivities();
 
                 // Daily average (all time)
@@ -853,6 +1194,11 @@ class App {
                     }
                 });
 
+                // All days that share the same max score
+                const allBestDays = maxDailyMin > 0
+                    ? Object.keys(dailyTotals).filter(d => dailyTotals[d] === maxDailyMin)
+                    : [];
+
                 let bestDayFormatted = 'لا يوجد بيانات';
                 if (bestDay) {
                     const dateObj = new Date(bestDay);
@@ -876,8 +1222,14 @@ class App {
                                 <span class="stats-avg-label" style="font-size:0.95rem; color:var(--text-main);">${bestDayFormatted}</span>
                                 <span class="stats-avg-val">${maxDailyMin} دقيقة</span>
                             </div>
+                            <div style="margin-top:12px; text-align:center;">
+                                <button id="btn-show-best-days" class="best-days-btn">
+                                    🏆 أفضل 4 أيام إنجازاً
+                                </button>
+                            </div>
                         </div>
                         ` : ''}
+
 
                         <!-- Daily avg card -->
 
@@ -1053,6 +1405,9 @@ class App {
                         </div>
 ` : ''}
 
+                        <!-- Monthly Progress Line Chart (Full Width) -->
+                        <div class="stats-card" id="monthly-line-chart-card"></div>
+
                     </div>
                 `;
                 // ── Calendar navigation ──────────────────
@@ -1080,6 +1435,15 @@ class App {
                 main.querySelectorAll('.cal-cell.cal-clickable').forEach(cell => {
                     cell.onclick = () => this.showDayDetails(cell.dataset.date);
                 });
+
+                // Best days popup button
+                const btnBestDays = main.querySelector('#btn-show-best-days');
+                if (btnBestDays) {
+                    btnBestDays.onclick = () => this.showBestDaysPopup(dailyTotals);
+                }
+
+                // ── Monthly Line Chart ────────────────────
+                this.renderMonthlyLineChart(sessions, main);
 
                 break;
             }
@@ -1280,6 +1644,29 @@ class App {
 
                         <div class="settings-section-title">النسخ الاحتياطي والبيانات</div>
                         <div class="settings-card">
+
+                            <!-- Default export folder -->
+                            <div class="settings-row" style="flex-direction:column; align-items:flex-start; gap:8px;">
+                                <span class="settings-row-label">📁 مجلد الحفظ الافتراضي</span>
+                                <div style="display:flex; gap:8px; align-items:center; width:100%;">
+                                    <input
+                                        type="text"
+                                        id="export-path-input"
+                                        class="export-path-input"
+                                        placeholder="مثال: C:\\Users\\...\ أو /home/user/..."
+                                        value="${localStorage.getItem('manualExportPath') || ''}"
+                                        dir="ltr"
+                                    />
+                                    ${typeof window.showDirectoryPicker === 'function' ? `
+                                    <button class="btn-choose-export-folder" id="btn-choose-export-dir" title="اختر مجلدًا (متاح في Chrome/Edge)">📂</button>
+                                    ` : ''}
+                                </div>
+                                <p class="stats-note" style="margin-top:0;">
+                                    ${typeof window.showDirectoryPicker === 'function'
+                                        ? '✅ متصفحك يدعم الحفظ المباشر. اضغط 📂 لاختيار مجلد تلقائيًا، أو اكتب المسار يدويًا.'
+                                        : '⚠️ متصفحك لا يدعم الحفظ المباشر لمجلد مخصص. اكتب المسار كتذكير وسيظهر عند التصدير.'}
+                                </p>
+                            </div>
                             <div class="settings-row">
                                 <span class="settings-row-label">تصدير البيانات (JSON)</span>
                                 <button class="btn-export-json" id="btn-export-json">⬇️ تصدير</button>
@@ -1321,11 +1708,7 @@ class App {
                             </div>
                         </div>
 
-                        <div class="settings-card danger-card">
-                            <button class="btn-danger-full" onclick="if(confirm('هل أنت متأكد من مسح كل البيانات؟')) { localStorage.clear(); indexedDB.deleteDatabase('SaladProductivityDB'); indexedDB.deleteDatabase('app_fs_db'); location.reload(); }">
-                                🗑️ مسح كل البيانات
-                            </button>
-                        </div>
+
 
                         <div style="text-align: center; margin: 32px 0 16px; color: var(--text-muted); line-height: 1.8; font-size: 0.95rem; font-weight: 600;">
                             <div>Created with 💖 by <a href="https://www.linkedin.com/in/eng-aly-amer/" target="_blank" style="color: var(--accent-color); text-decoration: none;">Aly Amer</a></div>
@@ -1370,6 +1753,31 @@ class App {
                     }
                 };
 
+                // Default export folder — text input (all browsers)
+                const pathInput      = document.getElementById('export-path-input');
+                const btnChooseExport = document.getElementById('btn-choose-export-dir');
+                if (pathInput) {
+                    pathInput.onchange = () => {
+                        const val = pathInput.value.trim();
+                        if (val) localStorage.setItem('manualExportPath', val);
+                        else     localStorage.removeItem('manualExportPath');
+                    };
+                    pathInput.onkeydown = (e) => { if (e.key === 'Enter') pathInput.blur(); };
+                }
+                // Chrome/Edge: folder picker button fills the text input too
+                if (btnChooseExport) {
+                    btnChooseExport.onclick = async () => {
+                        try {
+                            const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+                            await DirHandleDB.saveExportDir(handle);
+                            // Store the folder name as the path reminder
+                            localStorage.setItem('manualExportDirName', handle.name);
+                            localStorage.setItem('manualExportPath', handle.name);
+                            if (pathInput) { pathInput.value = handle.name; }
+                        } catch { /* user cancelled */ }
+                    };
+                }
+
                 // Auto Export UI logic
                 if (autoSupported) {
                     const toggle = document.getElementById('auto-export-toggle');
@@ -1401,6 +1809,258 @@ class App {
         }
     }
 
+    // ── MONTHLY LINE CHART ─────────────────────────────────────────
+    renderMonthlyLineChart(sessions, main) {
+        const card = main.querySelector('#monthly-line-chart-card');
+        if (!card) return;
+
+        const today = new Date();
+        const lcYear  = this._lcYear  ?? today.getFullYear();
+        const lcMonth = this._lcMonth ?? today.getMonth(); // 0-indexed
+        const isCurrentMonth = lcYear === today.getFullYear() && lcMonth === today.getMonth();
+
+        // Earliest session month
+        const earliestDate = sessions.reduce((min, s) =>
+            s.date && (!min || s.date < min) ? s.date : min, null
+        );
+        const minYear  = earliestDate ? new Date(earliestDate.slice(0,7)+'-01').getFullYear() : today.getFullYear();
+        const minMonth = earliestDate ? new Date(earliestDate.slice(0,7)+'-01').getMonth()    : today.getMonth();
+        const isMinMonth = (lcYear < minYear) || (lcYear === minYear && lcMonth <= minMonth);
+
+        const daysInMonth = new Date(lcYear, lcMonth + 1, 0).getDate();
+        const monthPrefix = `${lcYear}-${String(lcMonth + 1).padStart(2, '0')}`;
+        const todayStr    = today.toISOString().split('T')[0];
+        const monthName   = new Date(lcYear, lcMonth, 1).toLocaleDateString('ar-EG', { month: 'long', year: 'numeric' });
+
+        // Build per-day data
+        const dayData = [];
+        for (let d = 1; d <= daysInMonth; d++) {
+            const dateStr = `${monthPrefix}-${String(d).padStart(2,'0')}`;
+            const mins = sessions
+                .filter(s => s.date?.startsWith(dateStr))
+                .reduce((sum, s) => sum + (s.duration || 0), 0);
+            dayData.push({ day: d, dateStr, mins });
+        }
+
+        const totalMins = dayData.reduce((s, d) => s + d.mins, 0);
+        const nonZero   = dayData.filter(d => d.mins > 0);
+        const maxMins   = Math.max(...dayData.map(d => d.mins), 1);
+        const bestDay   = nonZero.length ? nonZero.reduce((a, b) => a.mins > b.mins ? a : b) : null;
+        const avgMins   = nonZero.length ? Math.round(totalMins / nonZero.length) : 0;
+
+        const fmtM = m => m < 60 ? `${m}د` : `${Math.floor(m/60)}س${m%60 ? ' '+m%60+'د' : ''}`;
+
+        const arabicMonths = ['يناير','فبراير','مارس','أبريل','مايو','يونيو',
+                              'يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+
+        // ── SVG chart ───────────────────────────────────────
+        const W = 620, H = 200;
+        const padL = 40, padR = 16, padT = 20, padB = 36;
+        const chartW = W - padL - padR;
+        const chartH = H - padT - padB;
+
+        const xOf = d => padL + ((d - 1) / Math.max(daysInMonth - 1, 1)) * chartW;
+        const yOf = m => padT + chartH - (m / maxMins) * chartH;
+
+        // Smooth Cardinal Spline helper for continuous, silky-smooth curves
+        const smoothPath = (pts) => {
+            if (pts.length < 2) return pts.map(p => `${p.x},${p.y}`).join(' ');
+            let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+            const tension = 0.18;
+            const maxY = padT + chartH;
+            for (let i = 0; i < pts.length - 1; i++) {
+                const p0 = pts[i === 0 ? 0 : i - 1];
+                const p1 = pts[i];
+                const p2 = pts[i + 1];
+                const p3 = pts[i + 2 < pts.length ? i + 2 : i + 1];
+
+                const cp1x = p1.x + (p2.x - p0.x) * tension;
+                let cp1y   = p1.y + (p2.y - p0.y) * tension;
+                const cp2x = p2.x - (p3.x - p1.x) * tension;
+                let cp2y   = p2.y + (p3.y - p1.y) * tension;
+
+                cp1y = Math.min(cp1y, maxY);
+                cp2y = Math.min(cp2y, maxY);
+
+                d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+            }
+            return d;
+        };
+
+        const pts = dayData.map(d => ({ x: xOf(d.day), y: yOf(d.mins), ...d }));
+
+        // Y-axis Grid lines & Labels — representing actual recorded study times in the month
+        const uniqueRecordedMins = Array.from(new Set(dayData.map(d => d.mins))).sort((a, b) => a - b);
+        let gridSvg = '';
+        let lastY = null;
+        uniqueRecordedMins.forEach(val => {
+            const y = yOf(val);
+            // Prevent text overlapping if two recorded values are extremely close (< 8px)
+            if (lastY !== null && Math.abs(lastY - y) < 8 && val !== maxMins && val !== 0) {
+                return;
+            }
+            lastY = y;
+            gridSvg += `<line class="lc-grid-line" x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}"/>`;
+            gridSvg += `<text class="lc-y-label" x="${padL - 6}" y="${(y + 3).toFixed(1)}">${val}</text>`;
+        });
+
+        // X-axis labels — every single day
+        let xLabelsSvg = '';
+        for (let d = 1; d <= daysInMonth; d++) {
+            xLabelsSvg += `<text class="lc-x-label" x="${xOf(d)}" y="${H - 8}">${d}</text>`;
+        }
+
+        // Line path
+        const linePath = smoothPath(pts);
+
+        // Dots (Synchronized with line drawing progress over 2.2 seconds)
+        const animDurationMs = 2200;
+        let dotsSvg = '';
+        dayData.forEach((d, i) => {
+            const isToday = d.dateStr === todayStr;
+            const cls = isToday ? 'lc-dot today-dot' : (d.mins === 0 ? 'lc-dot zero-dot' : 'lc-dot');
+            const r   = isToday ? 5.5 : (d.mins === 0 ? 0 : 3.5);
+            const delayMs = Math.round((i / Math.max(daysInMonth - 1, 1)) * animDurationMs * 0.9);
+            if (r === 0) return; // skip zero-value dots entirely
+            dotsSvg += `<circle
+                class="${cls}"
+                cx="${xOf(d.day).toFixed(1)}" cy="${yOf(d.mins).toFixed(1)}"
+                r="${r}"
+                style="animation-delay:${delayMs}ms">
+            </circle>`;
+        });
+
+        const hasData = totalMins > 0;
+
+        const summaryHtml = `
+            <div class="lc-summary">
+                <div class="lc-summary-item">
+                    <span class="lc-summary-label">أعلى يوم</span>
+                    <span class="lc-summary-value">${bestDay ? fmtM(bestDay.mins) : '—'}</span>
+                </div>
+                <div class="lc-summary-item">
+                    <span class="lc-summary-label">إجمالي الشهر</span>
+                    <span class="lc-summary-value">${fmtM(totalMins) || '0د'}</span>
+                </div>
+                <div class="lc-summary-item">
+                    <span class="lc-summary-label">المتوسط</span>
+                    <span class="lc-summary-value">${avgMins ? fmtM(avgMins) : '—'}</span>
+                </div>
+            </div>`;
+
+        const chartSvgHtml = hasData ? `
+            <div class="line-chart-svg-wrap" id="lc-svg-wrap">
+                <svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">
+                    ${gridSvg}
+                    ${xLabelsSvg}
+                    <g class="lc-guides-group">
+                        <line id="lc-guide-h" class="lc-guide-line" x1="0" y1="0" x2="0" y2="0"/>
+                        <line id="lc-guide-v" class="lc-guide-line" x1="0" y1="0" x2="0" y2="0"/>
+                    </g>
+                    <path class="lc-line-path" id="lc-line" d="${linePath}"/>
+                    ${dotsSvg}
+                </svg>
+            </div>` : `
+            <div class="lc-empty">
+                <div class="lc-empty-icon">📈</div>
+                <div class="lc-empty-text">ابدأ أول جلسة مذاكرة ليظهر تقدمك هنا.</div>
+            </div>`;
+
+        card.innerHTML = `
+            <div class="line-chart-nav">
+                <button class="cal-nav-btn ${isMinMonth ? 'cal-nav-disabled' : ''}" id="lc-btn-prev" ${isMinMonth ? 'disabled' : ''}>‹ السابق</button>
+                <div class="line-chart-nav-title">
+                    <span class="line-chart-nav-month">الإنجاز الشهري</span>
+                    <span class="line-chart-subtitle">تطور عدد دقائق الدراسة خلال ${monthName}</span>
+                </div>
+                <button class="cal-nav-btn ${isCurrentMonth ? 'cal-nav-disabled' : ''}" id="lc-btn-cur" ${isCurrentMonth ? 'disabled' : ''}>الحالي ›</button>
+            </div>
+            ${summaryHtml}
+            ${chartSvgHtml}
+        `;
+
+        // ── Navigation ────────────────────────────────────
+        const lcBtnPrev = card.querySelector('#lc-btn-prev');
+        const lcBtnCur  = card.querySelector('#lc-btn-cur');
+        if (lcBtnPrev) {
+            lcBtnPrev.onclick = () => {
+                let m = (this._lcMonth ?? today.getMonth()) - 1;
+                let y = this._lcYear  ?? today.getFullYear();
+                if (m < 0) { m = 11; y--; }
+                this._lcMonth = m;
+                this._lcYear  = y;
+                this.renderMonthlyLineChart(sessions, main);
+            };
+        }
+        if (lcBtnCur) {
+            lcBtnCur.onclick = () => {
+                this._lcMonth = today.getMonth();
+                this._lcYear  = today.getFullYear();
+                this.renderMonthlyLineChart(sessions, main);
+            };
+        }
+
+        if (!hasData) return;
+
+        // ── Animate line draw ─────────────────────────────
+        requestAnimationFrame(() => {
+            const line = card.querySelector('#lc-line');
+            if (line) {
+                const len = line.getTotalLength();
+                line.style.strokeDasharray  = len;
+                line.style.strokeDashoffset = len;
+                setTimeout(() => {
+                    line.style.transition = 'stroke-dashoffset 2.2s cubic-bezier(0.25, 1, 0.5, 1)';
+                    line.style.strokeDashoffset = 0;
+                }, 60);
+            }
+        });
+
+        // ── Hover Guide Lines & Dimming Interaction ───────
+        const wrap   = card.querySelector('#lc-svg-wrap');
+        const guideH = card.querySelector('#lc-guide-h');
+        const guideV = card.querySelector('#lc-guide-v');
+        if (wrap && guideH && guideV) {
+            const dots = card.querySelectorAll('.lc-dot');
+            const bottomY = (padT + chartH).toFixed(1);
+            const leftX = padL.toFixed(1);
+
+            dots.forEach(dot => {
+                const cx = dot.getAttribute('cx');
+                const cy = dot.getAttribute('cy');
+
+                const handleEnter = () => {
+                    guideV.setAttribute('x1', cx);
+                    guideV.setAttribute('y1', cy);
+                    guideV.setAttribute('x2', cx);
+                    guideV.setAttribute('y2', bottomY);
+
+                    guideH.setAttribute('x1', leftX);
+                    guideH.setAttribute('y1', cy);
+                    guideH.setAttribute('x2', cx);
+                    guideH.setAttribute('y2', cy);
+
+                    dots.forEach(d => d.classList.remove('active-hover'));
+                    dot.classList.add('active-hover');
+                    wrap.classList.add('has-hover');
+                };
+
+                const handleLeave = () => {
+                    dot.classList.remove('active-hover');
+                    wrap.classList.remove('has-hover');
+                };
+
+                dot.addEventListener('mouseenter', handleEnter);
+                dot.addEventListener('mouseleave', handleLeave);
+                dot.addEventListener('touchstart', (e) => {
+                    e.preventDefault();
+                    handleEnter();
+                }, { passive: false });
+                dot.addEventListener('touchend', handleLeave);
+            });
+        }
+    }
+
     // Render color picker inside add-group modal
     renderGroupColorPicker() {
         const container = document.getElementById('group-color-picker');
@@ -1424,17 +2084,24 @@ class App {
         const activities = await db.getAllActivities();
         const saladItems = activities
             .filter(a => a.type === 'Salad')
-            .sort((a, b) => a.duration - b.duration)
-            .slice(0, 9);
+            .sort((a, b) => {
+                const durA = a.duration === 0 ? 999999 : a.duration;
+                const durB = b.duration === 0 ? 999999 : b.duration;
+                return durA - durB;
+            });
 
-        grid.innerHTML = saladItems.map(veg => `
-            <div class="veg-card" data-id="${veg.id}">
+        grid.innerHTML = saladItems.map(veg => {
+            const isZero = veg.duration === 0;
+            const timeLabel = isZero ? '∞' : veg.duration;
+            return `
+            <div class="veg-card ${isZero ? 'open-session-card' : ''}" data-id="${veg.id}">
                 <div class="veg-icon-container">
                     ${veg.icon && veg.icon.startsWith('<') ? veg.icon : `<span style="font-size:3rem">${veg.icon || '🥗'}</span>`}
                 </div>
-                <div class="veg-time-label time-${veg.duration}">${veg.duration}</div>
+                <div class="veg-time-label time-${veg.duration}">${timeLabel}</div>
             </div>
-        `).join('');
+            `;
+        }).join('');
 
         grid.querySelectorAll('.veg-card').forEach(card => {
             card.onclick = () => {
@@ -1482,7 +2149,8 @@ class App {
 
     async renderStats() {
         const activities = await db.getAllActivities();
-        const sessions = await db.getSessions();
+        const rawSessions = await db.getSessions();
+        const sessions = rawSessions.filter(s => !s.isBreak && s.type !== 'Break');
         const totalMin = sessions.reduce((s, x) => s + (x.duration || 0), 0);
         const summary = document.getElementById('stats-summary');
         if (summary) {
@@ -1496,7 +2164,8 @@ class App {
 
     async updateDailyProgress() {
         try {
-            const sessions = await db.getSessions();
+            const rawSessions = await db.getSessions();
+            const sessions = rawSessions.filter(s => !s.isBreak && s.type !== 'Break');
             const today = new Date().toISOString().split('T')[0];
             const dailyMin = sessions
                 .filter(s => s.date && s.date.startsWith(today))
@@ -1531,8 +2200,15 @@ class App {
         } catch (e) { }
     }
 
+    startBreak(minutes = 5) {
+        this.pendingActivity = null;
+        this.breakMinutes = minutes;
+        this.timer.setBreak(minutes);
+        this.renderView('timer-break');
+    }
+
     onSessionComplete(duration, name) {
-        // Show a nice completion banner instead of alert
+        // Show a nice completion banner with break options
         const main = document.getElementById('main-content');
         const banner = document.createElement('div');
         banner.className = 'completion-banner';
@@ -1540,26 +2216,107 @@ class App {
             <div class="completion-content">
                 <div style="font-size:3rem">🎉</div>
                 <div class="completion-title">أحسنت!</div>
-                <div class="completion-sub">أنهيت ${duration} دقيقة على "${name}"</div>
-                <button class="btn-primary" id="btn-done" style="margin-top:20px; width:100%;">رجوع للرئيسية</button>
+                <div class="completion-sub">أنهيت ${duration} دقيقة تركيز على "${name}"</div>
+
+                <div class="break-prompt-box">
+                    <div class="break-prompt-header">
+                        <span class="break-prompt-icon">☕</span>
+                        <span>حان وقت الاستراحة!</span>
+                    </div>
+                    <p class="break-prompt-desc">اختر مدة الاستراحة لإعادة شحن طاقتك وتجديد نشاطك:</p>
+                    <div class="break-quick-buttons">
+                        <button class="btn-break-choice" data-mins="5">
+                            <span class="break-choice-time">5</span>
+                            <span class="break-choice-unit">دقائق</span>
+                            <span class="break-choice-desc">استراحة خفيفة</span>
+                        </button>
+                        <button class="btn-break-choice" data-mins="10">
+                            <span class="break-choice-time">10</span>
+                            <span class="break-choice-unit">دقائق</span>
+                            <span class="break-choice-desc">استراحة متوسطة</span>
+                        </button>
+                        <button class="btn-break-choice" data-mins="15">
+                            <span class="break-choice-time">15</span>
+                            <span class="break-choice-unit">دقيقة</span>
+                            <span class="break-choice-desc">استراحة طويلة</span>
+                        </button>
+                    </div>
+                </div>
+
+                <button class="btn-skip-break" id="btn-done">
+                    تخطي الاستراحة والعودة للرئيسية ←
+                </button>
             </div>
         `;
         main.appendChild(banner);
         setTimeout(() => banner.classList.add('show'), 50);
+
+        // Break options clicked
+        banner.querySelectorAll('.btn-break-choice').forEach(btn => {
+            btn.onclick = () => {
+                const mins = parseInt(btn.dataset.mins, 10);
+                banner.classList.remove('show');
+                setTimeout(() => banner.remove(), 300);
+                this.timer.reset();
+                this.pendingActivity = null;
+                this.startBreak(mins);
+            };
+        });
+
+        // Skip break
         banner.querySelector('#btn-done').onclick = () => {
+            banner.classList.remove('show');
+            setTimeout(() => banner.remove(), 300);
             this.timer.reset();
             this.pendingActivity = null;
             this.renderView('home');
         };
     }
 
+    onBreakComplete(duration) {
+        const main = document.getElementById('main-content');
+        const banner = document.createElement('div');
+        banner.className = 'completion-banner break-completion-banner';
+        banner.innerHTML = `
+            <div class="completion-content break-completion-card">
+                <div class="break-banner-icon">🌿</div>
+                <div class="completion-title break-banner-title">انتهت الاستراحة!</div>
+                <div class="completion-sub">أحسنت بأخذ قسط من الراحة (${duration} دقائق).<br>أنت الآن بكامل طاقتك لبدء جلسة جديدة! ✨</div>
+                <div class="break-constraint-badge">
+                    <span>🛡️ لم يُحسب هذا الوقت ضمن إحصائيات تركيزك اليومي</span>
+                </div>
+                <button class="btn-primary btn-start-focus" id="btn-back-to-focus" style="margin-top:20px; width:100%;">
+                    🥗 بدء جلسة تركيز جديدة
+                </button>
+            </div>
+        `;
+        main.appendChild(banner);
+        setTimeout(() => banner.classList.add('show'), 50);
+
+        banner.querySelector('#btn-back-to-focus').onclick = () => {
+            banner.classList.remove('show');
+            setTimeout(() => banner.remove(), 300);
+            this.timer.reset();
+            this.timer.isBreakMode = false;
+            this.pendingActivity = null;
+            this.renderView('home');
+        };
+    }
+
     async showDayDetails(dateStr) {
-        const sessions = await db.getSessions();
+        const rawSessions = await db.getSessions();
+        const sessions = rawSessions.filter(s => !s.isBreak && s.type !== 'Break');
         const activities = await db.getAllActivities();
         const groups = await db.getAllGroups();
 
         const daySessions = sessions.filter(s => s.date && s.date.startsWith(dateStr));
-        if (daySessions.length === 0) return;
+        if (daySessions.length === 0) {
+            UI.hideModal();
+            if (this.currentView === 'activities') {
+                this.renderView('activities');
+            }
+            return;
+        }
 
         const totalMin = daySessions.reduce((sum, s) => sum + (s.duration || 0), 0);
         const dateObj = new Date(dateStr + 'T00:00:00');
@@ -1613,18 +2370,69 @@ class App {
                         </div>
                     </div>
                     <div class="session-duration">${s.duration}د</div>
+                    <button class="btn-delete-session" data-id="${s.id}" title="حذف الجلسة" aria-label="حذف">✕</button>
                 </div>
             `;
         }).join('')}
         `;
 
         document.querySelectorAll('.session-item-detail').forEach(item => {
-            item.onclick = () => {
+            item.onclick = (e) => {
+                if (e.target.closest('.btn-delete-session')) return;
                 this.renderSelectGroupModal(item.dataset.id, item.dataset.groupId, dateStr);
             };
         });
 
+        document.querySelectorAll('.btn-delete-session').forEach(btn => {
+            btn.onclick = async (e) => {
+                e.stopPropagation();
+                if (confirm('هل أنت تأكد من حذف هذه الجلسة؟')) {
+                    await db.deleteSession(btn.dataset.id);
+                    await this.updateDailyProgress();
+                    await this.showDayDetails(dateStr);
+                    if (this.currentView === 'activities') {
+                        this.renderView('activities');
+                    }
+                }
+            };
+        });
+
         UI.showModal('modal-day-details');
+    }
+
+    showBestDaysPopup(dailyTotals) {
+        const container = document.getElementById('best-days-list');
+        if (!container) return;
+
+        const fmtMin = m => m < 60 ? `${m} دقيقة` : `${Math.floor(m / 60)}س ${m % 60}د`;
+
+        // Sort all days by minutes descending, take top 10
+        const top10 = Object.entries(dailyTotals)
+            .filter(([, mins]) => mins > 0)
+            .sort(([, a], [, b]) => b - a)
+            .slice(0, 4);
+
+        if (top10.length === 0) {
+            container.innerHTML = `<p class="stats-note" style="text-align:center;">لا توجد بيانات</p>`;
+        } else {
+            container.innerHTML = top10.map(([dateStr, mins], idx) => {
+                const dateObj = new Date(dateStr + 'T00:00:00');
+                const formattedDate = dateObj.toLocaleDateString('ar-EG', {
+                    weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
+                });
+                const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `<span class="best-day-rank">${idx + 1}</span>`;
+                return `
+                <div class="best-day-item">
+                    <span class="best-day-medal">${medal}</span>
+                    <div class="best-day-info">
+                        <div class="best-day-date">${formattedDate}</div>
+                    </div>
+                    <span class="best-day-mins">${fmtMin(mins)}</span>
+                </div>`;
+            }).join('');
+        }
+
+        UI.showModal('modal-best-days');
     }
 
     async renderSelectGroupModal(sessionId, currentGroupId, dateStr) {
@@ -1641,15 +2449,23 @@ class App {
             </button>
         `;
 
+        // Delete session option button
+        const deleteBtnHtml = `
+            <button class="select-group-btn btn-danger-option" id="btn-modal-delete-session" style="margin-top: 14px; border-color: rgba(229,57,53,0.4); background: rgba(229,57,53,0.1); color: var(--danger-color);">
+                <span class="group-selection-emoji">🗑️</span>
+                <span class="group-selection-name" style="font-weight: 700;">حذف الجلسة</span>
+            </button>
+        `;
+
         container.innerHTML = noGroupHtml + groups.map(g => `
             <button class="select-group-btn ${currentGroupId == g.id ? 'selected' : ''}" data-id="${g.id}">
                 <span class="group-selection-emoji">${g.emoji || '📁'}</span>
                 <span class="group-selection-name">${g.name}</span>
                 <div class="group-selection-color" style="--dot-color: ${g.color}; background: ${g.color}"></div>
             </button>
-        `).join('');
+        `).join('') + deleteBtnHtml;
 
-        container.querySelectorAll('.select-group-btn').forEach(btn => {
+        container.querySelectorAll('.select-group-btn:not(#btn-modal-delete-session)').forEach(btn => {
             btn.onclick = async () => {
                 const newGroupId = btn.dataset.id === 'null' ? null : Number(btn.dataset.id);
                 await db.updateSession(sessionId, { groupId: newGroupId });
@@ -1664,6 +2480,21 @@ class App {
                 }, 100);
             };
         });
+
+        const deleteBtn = container.querySelector('#btn-modal-delete-session');
+        if (deleteBtn) {
+            deleteBtn.onclick = async () => {
+                if (confirm('هل أنت تأكد من حذف هذه الجلسة؟')) {
+                    await db.deleteSession(sessionId);
+                    await this.updateDailyProgress();
+                    UI.hideModal();
+                    await this.showDayDetails(dateStr);
+                    if (this.currentView === 'activities') {
+                        this.renderView('activities');
+                    }
+                }
+            };
+        }
 
         UI.showModal('modal-select-group');
     }

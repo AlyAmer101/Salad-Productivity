@@ -1,0 +1,471 @@
+{
+  "activities": [
+    {
+      "title": "خيار",
+      "duration": 15,
+      "icon": "<img src=\"media/cucumber.svg\" alt=\"خيار\">",
+      "type": "Salad",
+      "totalTimeSpent": 21,
+      "createdAt": "2026-02-26T21:41:16.297Z",
+      "id": 1
+    },
+    {
+      "title": "ليمون",
+      "duration": 10,
+      "icon": "<img src=\"media/lemon-citrina.svg\" alt=\"ليمون\">",
+      "type": "Salad",
+      "totalTimeSpent": 32,
+      "createdAt": "2026-02-26T21:41:16.297Z",
+      "id": 2
+    },
+    {
+      "title": "زيتون",
+      "duration": 5,
+      "icon": "<img src=\"media/Olive.svg\" alt=\"زيتون\">",
+      "type": "Salad",
+      "totalTimeSpent": 13,
+      "createdAt": "2026-02-26T21:41:16.299Z",
+      "id": 3
+    },
+    {
+      "title": "جزر",
+      "duration": 30,
+      "icon": "<img src=\"media/Carrot.svg\" alt=\"جزر\">",
+      "type": "Salad",
+      "totalTimeSpent": 560,
+      "createdAt": "2026-02-26T21:41:16.299Z",
+      "id": 4
+    },
+    {
+      "title": "طماطم",
+      "duration": 25,
+      "icon": "<img src=\"media/Tomatoe.svg\" alt=\"طماطم\">",
+      "type": "Salad",
+      "totalTimeSpent": 25,
+      "createdAt": "2026-02-26T21:41:16.300Z",
+      "id": 5
+    },
+    {
+      "title": "فلفل",
+      "duration": 20,
+      "icon": "<img src=\"media/pepper.svg\" alt=\"فلفل\">",
+      "type": "Salad",
+      "totalTimeSpent": 80,
+      "createdAt": "2026-02-26T21:41:16.300Z",
+      "id": 6
+    },
+    {
+      "title": "بطيخ",
+      "duration": 60,
+      "icon": "<img src=\"media/watermelon.svg\" alt=\"بطيخ\">",
+      "type": "Salad",
+      "totalTimeSpent": 120,
+      "createdAt": "2026-02-26T21:41:16.301Z",
+      "id": 7
+    },
+    {
+      "title": "لفت",
+      "duration": 50,
+      "icon": "<img src=\"media/turnip.svg\" alt=\"لفت\">",
+      "type": "Salad",
+      "totalTimeSpent": 0,
+      "createdAt": "2026-02-26T21:41:16.301Z",
+      "id": 8
+    },
+    {
+      "title": "أفوكادو",
+      "duration": 40,
+      "icon": "<img src=\"media/Avocado.svg\" alt=\"أفوكادو\">",
+      "type": "Salad",
+      "totalTimeSpent": 160,
+      "createdAt": "2026-02-26T21:41:16.301Z",
+      "id": 9
+    }
+  ],
+  "sessions": [
+    {
+      "activityId": 4,
+      "groupId": "1",
+      "duration": 30,
+      "date": "2026-02-27T20:22:19.445Z",
+      "timestamp": "2026-02-27T20:22:19.446Z",
+      "id": 1
+    },
+    {
+      "activityId": 4,
+      "groupId": "1",
+      "duration": 6,
+      "date": "2026-02-27T21:06:49.555Z",
+      "timestamp": "2026-02-27T21:06:49.555Z",
+      "id": 2
+    },
+    {
+      "activityId": 4,
+      "groupId": "1",
+      "duration": 30,
+      "date": "2026-02-27T22:30:11.020Z",
+      "timestamp": "2026-02-27T22:30:11.020Z",
+      "id": 3
+    },
+    {
+      "activityId": 4,
+      "groupId": "1",
+      "duration": 30,
+      "date": "2026-02-27T23:01:11.055Z",
+      "timestamp": "2026-02-27T23:01:11.055Z",
+      "id": 4
+    },
+    {
+      "activityId": 9,
+      "groupId": "1",
+      "duration": 40,
+      "date": "2026-02-27T23:41:23.064Z",
+      "timestamp": "2026-02-27T23:41:23.065Z",
+      "id": 5
+    },
+    {
+      "activityId": 2,
+      "groupId": "1",
+      "duration": 10,
+      "date": "2026-02-27T23:52:11.068Z",
+      "timestamp": "2026-02-27T23:52:11.068Z",
+      "id": 6
+    },
+    {
+      "activityId": 1,
+      "groupId": "1",
+      "duration": 15,
+      "date": "2026-02-28T15:58:09.652Z",
+      "timestamp": "2026-02-28T15:58:09.653Z",
+      "id": 7
+    },
+    {
+      "activityId": 4,
+      "groupId": "1",
+      "duration": 30,
+      "date": "2026-02-28T22:08:45.109Z",
+      "timestamp": "2026-02-28T22:08:45.110Z",
+      "id": 8
+    },
+    {
+      "activityId": 4,
+      "groupId": "1",
+      "duration": 30,
+      "date": "2026-02-28T22:39:45.191Z",
+      "timestamp": "2026-02-28T22:39:45.192Z",
+      "id": 9
+    },
+    {
+      "activityId": 9,
+      "groupId": "1",
+      "duration": 40,
+      "date": "2026-02-28T23:20:45.227Z",
+      "timestamp": "2026-02-28T23:20:45.228Z",
+      "id": 10
+    },
+    {
+      "activityId": 4,
+      "groupId": "1",
+      "duration": 30,
+      "date": "2026-02-28T23:50:59.945Z",
+      "timestamp": "2026-02-28T23:50:59.945Z",
+      "id": 11
+    },
+    {
+      "activityId": 4,
+      "groupId": "1",
+      "duration": 8,
+      "date": "2026-02-28T23:59:15.795Z",
+      "timestamp": "2026-02-28T23:59:15.795Z",
+      "id": 12
+    },
+    {
+      "activityId": 4,
+      "groupId": "2",
+      "duration": 30,
+      "date": "2026-03-02T12:11:39.914Z",
+      "timestamp": "2026-03-02T12:11:39.914Z",
+      "id": 13
+    },
+    {
+      "activityId": 2,
+      "groupId": "2",
+      "duration": 8,
+      "date": "2026-03-02T12:19:47.037Z",
+      "timestamp": "2026-03-02T12:19:47.037Z",
+      "id": 14
+    },
+    {
+      "activityId": 6,
+      "groupId": "1",
+      "duration": 20,
+      "date": "2026-03-02T15:52:22.927Z",
+      "timestamp": "2026-03-02T15:52:22.928Z",
+      "id": 15
+    },
+    {
+      "activityId": 3,
+      "groupId": "1",
+      "duration": 4,
+      "date": "2026-03-02T15:56:43.380Z",
+      "timestamp": "2026-03-02T15:56:43.380Z",
+      "id": 16
+    },
+    {
+      "activityId": 4,
+      "groupId": "1",
+      "duration": 30,
+      "date": "2026-03-03T00:42:34.935Z",
+      "timestamp": "2026-03-03T00:42:34.935Z",
+      "id": 17
+    },
+    {
+      "activityId": 4,
+      "groupId": "1",
+      "duration": 30,
+      "date": "2026-03-03T01:13:34.920Z",
+      "timestamp": "2026-03-03T01:13:34.921Z",
+      "id": 18
+    },
+    {
+      "activityId": 2,
+      "groupId": "1",
+      "duration": 1,
+      "date": "2026-03-03T01:15:07.238Z",
+      "timestamp": "2026-03-03T01:15:07.238Z",
+      "id": 19
+    },
+    {
+      "activityId": 5,
+      "groupId": "2",
+      "duration": 25,
+      "date": "2026-03-03T21:18:46.645Z",
+      "timestamp": "2026-03-03T21:18:46.646Z",
+      "id": 20
+    },
+    {
+      "activityId": 1,
+      "groupId": "2",
+      "duration": 6,
+      "date": "2026-03-03T21:24:38.461Z",
+      "timestamp": "2026-03-03T21:24:38.461Z",
+      "id": 21
+    },
+    {
+      "activityId": 6,
+      "groupId": "2",
+      "duration": 20,
+      "date": "2026-03-04T19:43:10.665Z",
+      "timestamp": "2026-03-04T19:43:10.665Z",
+      "id": 22
+    },
+    {
+      "activityId": 4,
+      "groupId": "2",
+      "duration": 19,
+      "date": "2026-03-04T20:04:46.252Z",
+      "timestamp": "2026-03-04T20:04:46.252Z",
+      "id": 23
+    },
+    {
+      "activityId": 7,
+      "groupId": "3",
+      "duration": 60,
+      "date": "2026-03-04T21:05:13.730Z",
+      "timestamp": "2026-03-04T21:05:13.731Z",
+      "id": 24
+    },
+    {
+      "activityId": 7,
+      "groupId": "1",
+      "duration": 60,
+      "date": "2026-03-05T22:22:07.773Z",
+      "timestamp": "2026-03-05T22:22:07.773Z",
+      "id": 25
+    },
+    {
+      "activityId": 4,
+      "groupId": "1",
+      "duration": 18,
+      "date": "2026-03-05T22:39:53.472Z",
+      "timestamp": "2026-03-05T22:39:53.472Z",
+      "id": 26
+    },
+    {
+      "activityId": 4,
+      "groupId": "2",
+      "duration": 24,
+      "date": "2026-03-05T23:08:51.960Z",
+      "timestamp": "2026-03-05T23:08:51.960Z",
+      "id": 27
+    },
+    {
+      "activityId": 6,
+      "groupId": "1",
+      "duration": 20,
+      "date": "2026-03-06T04:01:20.226Z",
+      "timestamp": "2026-03-06T04:01:20.226Z",
+      "id": 28
+    },
+    {
+      "activityId": 4,
+      "groupId": "1",
+      "duration": 30,
+      "date": "2026-03-07T04:36:08.311Z",
+      "timestamp": "2026-03-07T04:36:08.312Z",
+      "id": 29
+    },
+    {
+      "activityId": 4,
+      "groupId": "1",
+      "duration": 30,
+      "date": "2026-03-07T05:06:12.608Z",
+      "timestamp": "2026-03-07T05:06:12.608Z",
+      "id": 30
+    },
+    {
+      "activityId": 4,
+      "groupId": "1",
+      "duration": 10,
+      "date": "2026-03-07T05:16:12.843Z",
+      "timestamp": "2026-03-07T05:16:12.843Z",
+      "id": 31
+    },
+    {
+      "activityId": 4,
+      "groupId": "2",
+      "duration": 20,
+      "date": "2026-03-07T06:10:22.500Z",
+      "timestamp": "2026-03-07T06:10:22.500Z",
+      "id": 32
+    },
+    {
+      "activityId": 4,
+      "groupId": "1",
+      "duration": 30,
+      "date": "2026-03-08T04:15:52.769Z",
+      "timestamp": "2026-03-08T04:15:52.770Z",
+      "id": 33
+    },
+    {
+      "activityId": 4,
+      "groupId": "1",
+      "duration": 30,
+      "date": "2026-03-08T04:45:58.078Z",
+      "timestamp": "2026-03-08T04:45:58.078Z",
+      "id": 34
+    },
+    {
+      "activityId": 4,
+      "groupId": "1",
+      "duration": 5,
+      "date": "2026-03-08T04:50:42.108Z",
+      "timestamp": "2026-03-08T04:50:42.109Z",
+      "id": 35
+    },
+    {
+      "activityId": 4,
+      "groupId": "1",
+      "duration": 30,
+      "date": "2026-03-08T15:45:46.438Z",
+      "timestamp": "2026-03-08T15:45:46.438Z",
+      "id": 36
+    },
+    {
+      "activityId": 2,
+      "groupId": "1",
+      "duration": 10,
+      "date": "2026-03-08T15:55:52.855Z",
+      "timestamp": "2026-03-08T15:55:52.855Z",
+      "id": 37
+    },
+    {
+      "activityId": 3,
+      "groupId": "1",
+      "duration": 4,
+      "date": "2026-03-08T15:59:56.749Z",
+      "timestamp": "2026-03-08T15:59:56.749Z",
+      "id": 38
+    },
+    {
+      "activityId": 4,
+      "groupId": "1",
+      "duration": 30,
+      "date": "2026-03-09T12:39:53.866Z",
+      "timestamp": "2026-03-09T12:39:53.868Z",
+      "id": 39
+    },
+    {
+      "activityId": 9,
+      "groupId": "1",
+      "duration": 40,
+      "date": "2026-03-10T00:22:18.060Z",
+      "timestamp": "2026-03-10T00:22:18.061Z",
+      "id": 40
+    },
+    {
+      "activityId": 9,
+      "groupId": "1",
+      "duration": 40,
+      "date": "2026-03-10T01:02:22.366Z",
+      "timestamp": "2026-03-10T01:02:22.367Z",
+      "id": 41
+    },
+    {
+      "activityId": 3,
+      "groupId": "1",
+      "duration": 5,
+      "date": "2026-03-10T01:07:30.134Z",
+      "timestamp": "2026-03-10T01:07:30.135Z",
+      "id": 42
+    },
+    {
+      "activityId": 2,
+      "groupId": "1",
+      "duration": 3,
+      "date": "2026-03-10T01:10:21.638Z",
+      "timestamp": "2026-03-10T01:10:21.638Z",
+      "id": 43
+    },
+    {
+      "activityId": 6,
+      "groupId": "2",
+      "duration": 20,
+      "date": "2026-03-10T01:35:48.977Z",
+      "timestamp": "2026-03-10T01:35:48.977Z",
+      "id": 44
+    }
+  ],
+  "groups": [
+    {
+      "name": "الكورس 11 - OOP LvL2",
+      "emoji": "📁",
+      "color": "#e91e8c",
+      "createdAt": "2026-02-26T21:41:58.877Z",
+      "id": 1
+    },
+    {
+      "name": "كورس انجلش - طليق",
+      "emoji": "📁",
+      "color": "#ffc107",
+      "createdAt": "2026-03-02T11:40:47.252Z",
+      "id": 2
+    },
+    {
+      "name": "مشروع - My Words ",
+      "emoji": "📁",
+      "color": "#e91e8c",
+      "createdAt": "2026-03-04T20:05:09.819Z",
+      "id": 3,
+      "archived": true
+    }
+  ],
+  "settings": {
+    "rating1": "60",
+    "rating2": "150",
+    "rating3": null,
+    "ringVolume": "1"
+  },
+  "version": 2,
+  "exportedAt": "2026-03-10T01:37:05.686Z"
+}
